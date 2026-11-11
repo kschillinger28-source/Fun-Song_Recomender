@@ -3,6 +3,7 @@
 Run:  python app.py   ->  http://localhost:5000
 """
 import logging
+import os
 import sqlite3
 from pathlib import Path
 
@@ -126,4 +127,5 @@ def create_app(database=None):
 
 
 if __name__ == "__main__":
-    create_app().run(host="127.0.0.1", port=5000, debug=False)
+    # Default 5000 per the assignment. On macOS, AirPlay Receiver also uses 5000; set PORT=5001 if so.
+    create_app().run(host="127.0.0.1", port=int(os.environ.get("PORT", 5000)), debug=False)
