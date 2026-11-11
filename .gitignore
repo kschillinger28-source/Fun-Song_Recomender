@@ -6,3 +6,10 @@ dist/
 *.log
 .DS_Store
 client/dist/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+venv/
+.venv/
