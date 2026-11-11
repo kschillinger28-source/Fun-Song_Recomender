@@ -744,6 +744,24 @@ kbd {
 .remove-btn:hover { background: rgba(248, 113, 113, 0.14); color: var(--danger); }
 .remove-btn .icon { width: 1.15rem; height: 1.15rem; }
 
+.fav-btn {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  background: transparent;
+  color: var(--faint);
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.fav-btn:hover { background: rgba(248, 113, 113, 0.14); }
+.fav-btn[aria-pressed="true"] { color: var(--danger); }
+.fav-btn .icon { width: 1.15rem; height: 1.15rem; }
+
 /* ===== Footer ===== */
 .app-footer {
   padding: 1.5rem 1.25rem 2rem;

@@ -59,6 +59,7 @@ const el = {
   btnAgain: document.getElementById('btn-again'),
   btnViewPlaylist: document.getElementById('btn-view-playlist'),
   btnClear: document.getElementById('btn-clear'),
+  playlistToast: document.getElementById('playlist-toast'),
   btnEmptySearch: document.getElementById('btn-empty-search'),
   playlistSummary: document.getElementById('playlist-summary'),
   playlistEmpty: document.getElementById('playlist-empty'),
@@ -97,6 +98,7 @@ const STEP_ORDER = ['search', 'seed', 'cards'];
 const searchCache = new Map(); // iTunes limits how many requests we can make, so remember answers
 let searchTimer = null;
 let toastTimer = null;
+let pendingSave = Promise.resolve(); // the most recent save request still in flight
 let jsonpCounter = 0;
 
 // ---------------------------------------------------------------------------
@@ -175,6 +177,7 @@ function normalizeTrack(raw) {
     year: raw.releaseDate ? raw.releaseDate.slice(0, 4) : '',
     genre: raw.primaryGenreName || '',
     duration: formatDuration(raw.trackTimeMillis),
+    durationMs: raw.trackTimeMillis || 0,
     previewUrl: raw.previewUrl || '',
     artwork: art.replace('100x100', '600x600'), // big version for cards
     thumb: art,                                 // small version for lists
@@ -525,6 +528,7 @@ async function lookupPick(pick) {
     year: String(pick.year),
     genre: pick.genre,
     duration: '',
+    durationMs: 0,
     previewUrl: '',
     artwork: '',
     thumb: '',
@@ -542,6 +546,7 @@ async function lookupPick(pick) {
       Object.assign(song, {
         album: match.album,
         duration: match.duration,
+        durationMs: match.durationMs,
         previewUrl: match.previewUrl,
         artwork: match.artwork,
         thumb: match.thumb,
@@ -624,7 +629,7 @@ function swipe(direction) {
   setSwipeButtonsDisabled(true);
 
   if (direction === 'save') {
-    saveSong(state.deck[state.index]);
+    pendingSave = saveSong(state.deck[state.index]); // runs while the card slides
   }
 
   const card = el.cardArea.querySelector('.card');
@@ -633,12 +638,13 @@ function swipe(direction) {
   setTimeout(advance, SWIPE_ANIMATION_MS);
 }
 
-function advance() {
+async function advance() {
   state.index += 1;
   state.isAnimating = false;
   updateProgress();
 
   if (state.index >= state.deck.length) {
+    await pendingSave; // make sure the last save has reached the server before counting
     el.doneCount.textContent = state.saved.length;
     showView('done');
   } else {
@@ -649,27 +655,118 @@ function advance() {
 // ---------------------------------------------------------------------------
 // Playlist state
 // ---------------------------------------------------------------------------
-function saveSong(song) {
-  // Boundary: the same song can only be in the playlist once.
-  if (state.saved.some((saved) => songKey(saved) === songKey(song))) {
-    showToast(`"${song.name}" is already in your playlist.`);
-    return;
+// The server (Flask + SQLite) is the source of truth. state.saved is only a copy
+// of what the API last returned, so the playlist survives a page refresh.
+const API_URL = '/api/songs';
+
+// fetch() wrapper: returns { status, data }. A network failure becomes status 0.
+async function api(path = '', options = {}) {
+  try {
+    const response = await fetch(API_URL + path, {
+      ...options,
+      headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
+    });
+    const data = response.status === 204 ? null : await response.json().catch(() => null);
+    return { status: response.status, data };
+  } catch (error) {
+    return { status: 0, data: null };
   }
-  state.saved.push(song);
-  updateBadge();
-  showToast(`Saved "${song.name}"`);
 }
 
-function removeSong(key) {
-  state.saved = state.saved.filter((song) => songKey(song) !== key);
+// Turn the server's JSON (snake_case, numbers) into the shape the UI uses.
+function fromApi(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    artist: row.artist,
+    album: row.album,
+    genre: row.genre,
+    year: row.year ? String(row.year) : '',
+    duration: formatDuration(row.duration_ms),
+    previewUrl: row.preview_url,
+    artwork: row.artwork_url,
+    thumb: row.artwork_url,
+    favorite: row.favorite,
+  };
+}
+
+function toApi(song) {
+  return {
+    name: song.name,
+    artist: song.artist,
+    album: song.album,
+    genre: song.genre,
+    year: song.year,
+    duration_ms: song.durationMs || null,
+    preview_url: song.previewUrl,
+    artwork_url: song.artwork,
+  };
+}
+
+// Describe a failed response for the user (400 shows the server's field errors).
+function describeError(result) {
+  if (result.status === 0) return 'Cannot reach the server. Is the backend running?';
+  const fields = result.data && result.data.fields;
+  if (fields) return Object.entries(fields).map(([field, msg]) => `${field} ${msg}`).join('; ');
+  return (result.data && result.data.error) || 'Something went wrong on the server.';
+}
+
+async function loadPlaylist() {
+  const result = await api();
+  if (result.status === 200) {
+    state.saved = result.data.map(fromApi);
+  } else {
+    showToast(describeError(result));
+  }
   updateBadge();
   renderPlaylist();
 }
 
-function clearPlaylist() {
-  state.saved = [];
-  updateBadge();
-  renderPlaylist();
+async function saveSong(song) {
+  const result = await api('', { method: 'POST', body: JSON.stringify(toApi(song)) });
+  if (result.status === 201) {                       // created: add the row the server returned
+    state.saved.push(fromApi(result.data));
+    updateBadge();
+    showToast(`Saved "${song.name}"`);
+  } else if (result.status === 409) {                // duplicate
+    showToast(`"${song.name}" is already in your playlist.`);
+  } else {                                           // 400, 500, or network failure
+    showToast(`Could not save "${song.name}": ${describeError(result)}`);
+  }
+}
+
+async function removeSong(id) {
+  const result = await api(`/${id}`, { method: 'DELETE' });
+  if (result.status === 204 || result.status === 404) { // 404: already gone, so just sync the UI
+    state.saved = state.saved.filter((song) => song.id !== id);
+    updateBadge();
+    renderPlaylist();
+  } else {
+    showToast(describeError(result), el.playlistToast);
+  }
+}
+
+async function toggleFavorite(id) {
+  const song = state.saved.find((item) => item.id === id);
+  if (!song) return;
+  const result = await api(`/${id}`, { method: 'PATCH', body: JSON.stringify({ favorite: !song.favorite }) });
+  if (result.status === 200) {
+    song.favorite = result.data.favorite;
+    renderPlaylist();
+  } else {
+    showToast(describeError(result), el.playlistToast);
+  }
+}
+
+async function clearPlaylist() {
+  const result = await api('', { method: 'DELETE' });
+  if (result.status === 204) {
+    state.saved = [];
+    updateBadge();
+    renderPlaylist();
+  } else {
+    showToast(describeError(result), el.playlistToast);
+  }
 }
 
 function updateBadge() {
@@ -699,9 +796,16 @@ function renderPlaylist() {
     remove.setAttribute('aria-label', `Remove ${song.name}`);
     remove.append(createIcon('x'));
 
+    const fav = createElement('button', 'fav-btn');
+    fav.type = 'button';
+    fav.title = song.favorite ? 'Remove from favorites' : 'Mark as favorite';
+    fav.setAttribute('aria-label', fav.title);
+    fav.setAttribute('aria-pressed', String(song.favorite));
+    fav.append(createIcon('heart'));
+
     const item = createElement('li', 'playlist-item');
-    item.dataset.key = songKey(song);
-    item.append(createThumb(song, 'playlist-thumb'), info, remove);
+    item.dataset.id = song.id;
+    item.append(createThumb(song, 'playlist-thumb'), info, fav, remove);
     return item;
   });
 
@@ -730,9 +834,11 @@ el.searchResults.addEventListener('click', (event) => {
 });
 
 el.playlistList.addEventListener('click', (event) => {
-  const removeButton = event.target.closest('.remove-btn');
-  if (!removeButton) return;
-  removeSong(removeButton.closest('.playlist-item').dataset.key);
+  const item = event.target.closest('.playlist-item');
+  if (!item) return;
+  const id = Number(item.dataset.id);
+  if (event.target.closest('.remove-btn')) removeSong(id);
+  if (event.target.closest('.fav-btn')) toggleFavorite(id);
 });
 
 // The play/pause button is created fresh for every card, so listen on the document.
@@ -778,4 +884,5 @@ document.addEventListener('visibilitychange', () => {
 hydrateIcons();
 updateStepper('search');
 renderPlaylist();
+loadPlaylist(); // fetch the saved songs from the backend
 el.searchInput.focus();
