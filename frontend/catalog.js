@@ -1,8 +1,8 @@
 'use strict';
 
-// Hand-built song catalog. This is the Sprint 1 stand-in for the AI call: recommender.js
-// scores these songs against the song the user picked. A later sprint replaces both
-// files with a request to an LLM.
+// Hand-built song catalog. Since Sprint 3 the AI endpoint produces the recommendations; this
+// catalog and recommender.js are the offline fallback behind the "Use built-in picks" button,
+// used when the AI service is unavailable.
 //
 // families: broad genre groups used for matching (rock, indie, pop, hiphop, rnb,
 //           electronic, country, folk, metal, latin)

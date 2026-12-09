@@ -1,8 +1,8 @@
 'use strict';
 
-// Sprint 1 recommendation engine: content-based matching over CATALOG (catalog.js).
+// Offline fallback recommender (the Sprint 1 engine): content-based matching over CATALOG (catalog.js).
 // It builds a profile of the song the user picked, scores every catalog song against
-// that profile, and returns the best five. A later sprint swaps this for an LLM call.
+// that profile, and returns the best five.
 
 // Words in iTunes' genre names -> the families used in the catalog.
 const GENRE_TO_FAMILIES = [
