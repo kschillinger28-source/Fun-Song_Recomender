@@ -46,6 +46,11 @@ const el = {
   seedStatus: document.getElementById('seed-status'),
   btnSeedBack: document.getElementById('btn-seed-back'),
   btnFind: document.getElementById('btn-find'),
+  aiNote: document.getElementById('ai-note'),
+  aiError: document.getElementById('ai-error'),
+  aiErrorText: document.getElementById('ai-error-text'),
+  btnRetry: document.getElementById('btn-retry'),
+  btnOffline: document.getElementById('btn-offline'),
   findLabel: document.getElementById('find-label'),
   seedTitle: document.getElementById('seed-title'),
   progressTrack: document.getElementById('progress-track'),
@@ -481,11 +486,14 @@ function buildCard(song) {
     const chips = createElement('div', 'chips');
     song.reasons.forEach((reason) => chips.append(createElement('span', 'chip', reason)));
     const why = createElement('div', 'why');
-    why.append(createElement('span', 'why-label', 'Why it matches'), chips);
+    why.append(createElement('span', 'why-label', song.source === 'ai' ? 'Why AI picked it' : 'Why it matches'), chips);
     body.append(why);
   }
 
   if (song.blurb) body.append(createElement('p', 'card-blurb', song.blurb));
+  if (song.source === 'ai' && !song.verified) {
+    body.append(createElement('p', 'card-warning', 'Not found on iTunes. AI suggestions can be wrong, so double-check this one.'));
+  }
 
   const card = createElement('article', 'card');
   card.append(createArt(song), body);
@@ -499,6 +507,7 @@ function selectSeed(song) {
   state.seed = song;
   el.seedArea.replaceChildren(buildCard(song));
   el.seedStatus.textContent = '';
+  hideAiError();
   showView('seed');
   playPreview(song.previewUrl);
 }
@@ -534,16 +543,19 @@ async function lookupPick(pick) {
     thumb: '',
     blurb: pick.blurb,
     reasons: pick.reasons,
+    source: pick.source || 'catalog',
+    verified: false,
   };
 
   try {
     const tracks = await searchItunes(`${pick.name} ${pick.artist}`, 5);
     const sameArtist = (track) => plain(track.artist).includes(plain(pick.artist));
-    const match = tracks.find((track) => sameArtist(track) && plain(track.name).includes(plain(pick.name)))
-      || tracks.find(sameArtist);
+    // The title must match too: a same-artist, different-song result would attach the wrong audio.
+    const match = tracks.find((track) => sameArtist(track) && plain(track.name).includes(plain(pick.name)));
 
     if (match) {
       Object.assign(song, {
+        verified: true,
         album: match.album,
         duration: match.duration,
         durationMs: match.durationMs,
@@ -561,23 +573,86 @@ async function lookupPick(pick) {
 function setFindLoading(isLoading) {
   el.btnFind.disabled = isLoading;
   el.btnSeedBack.disabled = isLoading;
+  el.aiNote.disabled = isLoading;
   el.btnFind.classList.toggle('is-loading', isLoading);
-  el.findLabel.textContent = isLoading ? 'Finding songs…' : 'Find similar songs';
+  el.btnFind.setAttribute('aria-busy', String(isLoading));
+  el.findLabel.textContent = isLoading ? 'AI is picking songs…' : 'Find similar songs';
+  if (isLoading) hideAiError();
+}
+
+function hideAiError() {
+  el.aiError.hidden = true;
+}
+
+function showAiError(message) {
+  el.aiErrorText.textContent = message;
+  el.aiError.hidden = false;
+}
+
+// The one AI call: send the seed song (and optional note) to the backend, get five
+// schema-validated picks back. Returns the picks, or throws an Error with a user-facing message.
+async function fetchAiPicks() {
+  const seed = state.seed;
+  const body = {
+    seed: {
+      name: seed.name,
+      artist: seed.artist,
+      album: seed.album || '',
+      genre: seed.genre || '',
+      year: parseInt(seed.year, 10) || null,
+    },
+    note: el.aiNote.value.trim(),
+  };
+
+  let response;
+  try {
+    response = await fetch('/api/ai/recommendations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    throw new Error('Cannot reach the server. Is the backend running?');
+  }
+
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(describeError({ status: response.status, data }));
+  return data.songs.map((song) => ({ ...song, key: songKey(song), source: 'ai' }));
 }
 
 async function findSimilar() {
   if (!state.seed) return;
   setFindLoading(true);
 
-  const picks = recommend(state.seed, CATALOG, { recent: state.recent, size: config.deckSize });
-  rememberRecommendations(picks);
-  state.deck = await Promise.all(picks.map(lookupPick));
+  try {
+    const picks = await fetchAiPicks();
+    rememberRecommendations(picks);
+    // Album art and audio come from iTunes. The AI's picks are not trusted until iTunes confirms them.
+    state.deck = await Promise.all(picks.map(lookupPick));
+  } catch (error) {
+    setFindLoading(false);
+    showAiError(error.message);
+    return;
+  }
 
   setFindLoading(false);
   startDeck();
-  if (state.deck.every((song) => !song.previewUrl)) {
+  const unverified = state.deck.filter((song) => !song.verified).length;
+  if (unverified) {
+    showToast(`${unverified} pick${unverified === 1 ? '' : 's'} could not be confirmed on iTunes.`);
+  } else if (state.deck.every((song) => !song.previewUrl)) {
     showToast('Could not load audio previews right now.');
   }
+}
+
+// Fallback when the AI is unavailable: the Sprint 1 hand-built recommender.
+async function findOffline() {
+  setFindLoading(true);
+  const picks = recommend(state.seed, CATALOG, { recent: state.recent, size: config.deckSize });
+  rememberRecommendations(picks);
+  state.deck = await Promise.all(picks.map(lookupPick));
+  setFindLoading(false);
+  startDeck();
 }
 
 function startDeck() {
@@ -847,6 +922,8 @@ document.addEventListener('click', (event) => {
 });
 
 el.btnFind.addEventListener('click', findSimilar);
+el.btnRetry.addEventListener('click', findSimilar);
+el.btnOffline.addEventListener('click', () => { hideAiError(); findOffline(); });
 el.btnSeedBack.addEventListener('click', openSearch);
 
 el.btnPass.addEventListener('click', () => swipe('pass'));

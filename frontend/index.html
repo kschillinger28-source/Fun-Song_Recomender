@@ -42,7 +42,7 @@
     <section class="view" id="view-search">
       <div class="hero">
         <h2>Find your next favorite song</h2>
-        <p>Search for a song you love, confirm the match, then swipe through five recommendations that sound like it.</p>
+        <p>Search for a song you love, confirm the match, then swipe through five AI-picked recommendations.</p>
       </div>
       <form class="search-form" id="search-form" data-min-length="2" data-debounce-ms="500" novalidate>
         <span class="icon search-icon" data-icon="search"></span>
@@ -59,6 +59,18 @@
     <section class="view" id="view-seed" hidden>
       <h2 class="view-title">Is this the song you meant?</h2>
       <div class="card-area" id="seed-area"></div>
+      <div class="ai-panel">
+        <label class="ai-label" for="ai-note">Tune the picks <span class="optional">(optional)</span></label>
+        <input class="ai-input" type="text" id="ai-note" maxlength="200" autocomplete="off"
+               placeholder="e.g. more upbeat, nothing before 2000, good for a road trip">
+        <div class="ai-error" id="ai-error" role="alert" hidden>
+          <p id="ai-error-text"></p>
+          <div class="ai-error-actions">
+            <button class="btn btn-secondary btn-sm" id="btn-retry" type="button">Try again</button>
+            <button class="btn btn-secondary btn-sm" id="btn-offline" type="button">Use built-in picks</button>
+          </div>
+        </div>
+      </div>
       <div class="controls">
         <button class="btn btn-secondary" id="btn-seed-back" type="button">
           <span class="icon" data-icon="back"></span>Back to results
@@ -129,7 +141,7 @@
   </main>
 
   <footer class="app-footer">
-    Sprint 1 prototype &middot; Song info and 30-second previews from the iTunes Search API
+    Recommendations by AI &middot; Song info and 30-second previews from the iTunes Search API
   </footer>
 
   <!-- One shared player: it plays the 30-second preview of whichever song is on screen. -->
