@@ -2,6 +2,7 @@
 from flask import Blueprint, jsonify, request
 from pydantic import ValidationError
 
+import db
 from schemas import RecommendationRequest
 from services.ai_service import AIServiceError, recommend_songs
 
@@ -20,7 +21,8 @@ def recommendations():
         return jsonify(error="Invalid request", fields=_field_errors(exc)), 400
 
     try:
-        result = recommend_songs(req)
+        rows = db.get_db().execute("SELECT name, artist FROM songs").fetchall()
+        result = recommend_songs(req, saved=[(r["name"], r["artist"]) for r in rows])
     except AIServiceError as exc:
         return jsonify(error=exc.message), exc.status
 
