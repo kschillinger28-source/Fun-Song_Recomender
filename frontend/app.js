@@ -2,7 +2,8 @@
 
 // Must match --swipe-ms in style.css so the card finishes sliding before the next one appears.
 const SWIPE_ANIMATION_MS = 300;
-const RECENT_LIMIT = 20;         // how many recommended songs to remember this session
+const RECENT_LIMIT = 20;         // how many recommended songs the offline recommender remembers
+const SEEN_LIMIT = 50;           // how many shown songs we tell the AI not to repeat
 const ITUNES_SEARCH_URL = 'https://itunes.apple.com/search';
 
 // Material Design icon paths (24x24 viewBox), drawn as inline SVG.
@@ -94,7 +95,8 @@ const state = {
   index: Number(views.cards.dataset.index) || 0, // which card is on screen (starts from the HTML)
   isAnimating: false,  // true while a card is sliding off (blocks double swipes)
   saved: [],           // songs the user has saved
-  recent: new Set(),   // songs already recommended this session (so repeats feel fresh)
+  recent: new Set(),   // songs already recommended this session (offline recommender, as name|artist keys)
+  seen: [],            // every song shown this session as {name, artist}; sent to the AI so it never repeats
   musicOn: player.dataset.musicOn !== 'false', // false once the user pauses the music themselves
   searchToken: 0,      // lets us ignore search results that arrive late
 };
@@ -480,6 +482,11 @@ function buildCard(song) {
   [song.year, song.genre, song.duration]
     .filter(Boolean)
     .forEach((text) => tags.append(createElement('span', 'tag', text)));
+  if (song.bpm) {
+    const bpmTag = createElement('span', 'tag', `~${song.bpm} BPM`);
+    bpmTag.title = 'Tempo estimated by the AI, so it may be a little off';
+    tags.append(bpmTag);
+  }
   body.append(tags);
 
   if (song.reasons && song.reasons.length) {
@@ -517,7 +524,11 @@ function selectSeed(song) {
 // album art and an audio preview for each one on iTunes.
 // ---------------------------------------------------------------------------
 function rememberRecommendations(picks) {
-  picks.forEach((pick) => state.recent.add(pick.key));
+  picks.forEach((pick) => {
+    state.recent.add(pick.key);
+    state.seen.push({ name: pick.name, artist: pick.artist });
+  });
+  state.seen = state.seen.slice(-SEEN_LIMIT);
   while (state.recent.size > RECENT_LIMIT) {
     state.recent.delete(state.recent.values().next().value); // forget the oldest
   }
@@ -543,6 +554,7 @@ async function lookupPick(pick) {
     thumb: '',
     blurb: pick.blurb,
     reasons: pick.reasons,
+    bpm: pick.bpm || 0,
     source: pick.source || 'catalog',
     verified: false,
   };
@@ -602,6 +614,7 @@ async function fetchAiPicks() {
       year: parseInt(seed.year, 10) || null,
     },
     note: el.aiNote.value.trim(),
+    exclude: state.seen, // songs already shown; the server also excludes everything in the saved playlist
   };
 
   let response;
