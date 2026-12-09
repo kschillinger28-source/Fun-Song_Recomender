@@ -7,13 +7,17 @@ import os
 import sqlite3
 from pathlib import Path
 
+from dotenv import load_dotenv
 from flask import Flask, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
 import db
+from routes.ai import bp as ai_bp
 from validation import validate_new_song, validate_song_update
 
-FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+ROOT_DIR = Path(__file__).resolve().parent.parent
+FRONTEND_DIR = ROOT_DIR / "frontend"
+load_dotenv(ROOT_DIR / ".env")  # OPENAI_API_KEY etc.; real environment variables take precedence
 log = logging.getLogger(__name__)
 
 
@@ -36,6 +40,8 @@ def create_app(database=None):
     app.config["DATABASE"] = str(database or db.DEFAULT_DB_PATH)
     db.init_db(app.config["DATABASE"])
     app.teardown_appcontext(db.close_db)
+
+    app.register_blueprint(ai_bp)
 
     # ---- Routes ---------------------------------------------------------
     @app.get("/api/songs")
