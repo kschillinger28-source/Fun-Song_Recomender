@@ -4,6 +4,8 @@
 
 **Repository:** https://github.com/kschillinger28-source/Fun-Song_Recomender
 
+**Live app:** https://fun-song-recomender.onrender.com (Render + Waitress, free tier: the first visit after a period of inactivity can take up to a minute while the server wakes up)
+
 Finding new music usually means endless scrolling, or recommendations that keep repeating the same songs. Fun Song Recommender lets a listener search for a song they love, confirm the match, and swipe **Pass** or **Save** on five AI-picked recommendations while a 30-second preview plays. Saved songs go into a playlist stored in SQLite, so it survives page refreshes and server restarts.
 
 ## 2. System Architecture & Tech Stack
@@ -45,6 +47,7 @@ Invalid AI input gets a 400 before any AI call is made. Unhandled errors return 
 4. `python app.py`. The database (`songs.db`) is created from `schema.sql` on first start. `python seed.py` adds sample songs.
 5. Open http://localhost:5000. If macOS AirPlay holds port 5000, run `PORT=5001 python app.py` instead.
 6. `pytest` runs 63 offline tests with OpenAI mocked (including via `unittest.mock.patch`), and GitHub Actions (`.github/workflows/ci.yml`) runs them on every push.
+7. Deployment: Render runs `pip install -r backend/requirements.txt`, then `cd backend && waitress-serve --port=$PORT app:app`, with `OPENAI_API_KEY` set in Render's environment variables.
 
 ## 5. AI-Assisted Engineering Reflection
 
