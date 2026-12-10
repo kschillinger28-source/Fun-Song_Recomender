@@ -132,6 +132,9 @@ def create_app(database=None):
     return app
 
 
+# Module-level app for production WSGI servers, e.g. on Render: waitress-serve --port=$PORT app:app
+app = create_app()
+
 if __name__ == "__main__":
     # Default 5000 per the assignment. On macOS, AirPlay Receiver also uses 5000; set PORT=5001 if so.
-    create_app().run(host="127.0.0.1", port=int(os.environ.get("PORT", 5000)), debug=False)
+    app.run(host="127.0.0.1", port=int(os.environ.get("PORT", 5000)), debug=False)
